@@ -1,114 +1,99 @@
+# Scalar phi^4 collision in lattice units a = hbar = 1:
+# H = Σₙ [piₙ²/2 + mu0_sq*phiₙ²/2 + lambda0*phiₙ⁴/24
+#         + (phiₙ-phiₙ₊₁)²/2]. Keep d oscillator states per site.
+# VUMPS prepares the uniform vacuum; tangent-space excitations B(p) are
+# Fourier-summed with exp(-(p-p0)^2/(2σ_p^2)) at grid points nearest ±momentum.
+# Two disjoint packet supports form a WindowMPS with vacuum boundaries.
+# TDVP2 advances it for n_steps steps. Measure excess bond energy and <phi²>.
+
 using MPSKit, TensorKit, Plots, LaTeXStrings, LinearAlgebra, JLD2, ArgParse
 using QFTSimulations: commensurate_momentum_grid, two_particle_packet_tensors
 # Dense onsite diagonalization and tensor contractions share one BLAS thread.
 BLAS.set_num_threads(1)
 
 """
-Directory used for lattice ``\\phi^4`` output when `--output_dir` is not given.
+    DEFAULT_OUTPUT_DIRECTORY
 
-The path resolves to `results/phi4/` at the repository root. `main` creates
-`plots/` and `data/` below it when those directories do not already exist.
+Default output is `results/phi4/`, with `plots/` and `data/` subdirectories.
 """
 const DEFAULT_OUTPUT_DIRECTORY = normpath(
     joinpath(@__DIR__, "..", "..", "..", "..", "results", "phi4")
 )
 
 """
-    parse_cmdline()
+    parse_cmdline(arguments=ARGS)
 
-Read the command-line arguments for the lattice ``\\phi^4`` collision.
-
-The lattice spacing is one. `--mu_sq` and `--lambda` are the bare couplings
-`mu0_sq` and `lambda0` in
-
-    H = sum_n [pi_n^2/2 + mu0_sq phi_n^2/2 + lambda0 phi_n^4/24
-               + (phi_n - phi_(n+1))^2/2].
-
-`--local_dim` is the number of oscillator states on each site, and
-`--bond_dimension` is the bond dimension of the uniform ground-state MPS.
-`--evolution_bond_dimension` sets the two-site TDVP rank cutoff; zero selects
-twice the ground-state bond dimension.
-
-`--delta_p` requests a momentum spacing. `main` rounds `2pi/delta_p` to an
-integer number of points and then uses the spacing `2pi/n_momenta`.
-`--momentum` supplies the centres `+k` and `-k` of the two packets. The packet
-amplitudes use `exp[-delta_p^2/sigma^2]`. The corresponding continuous Gaussian
-has amplitude standard deviation `sigma/sqrt(2)` and squared-amplitude
-standard deviation `sigma/2`. The sampled packet also depends on the grid
-spacing and periodic wrapping.
-
-Despite its name, `--total_time` is the integer number `T` of saved samples.
-The final saved time is `(T-1) * time_step`.
-
-Returns the dictionary produced by `ArgParse.parse_args`.
+Read the lattice couplings, oscillator dimension, MPS bond dimensions, and
+packet setup. `sigma_p` is the momentum-amplitude width and `delta_p` the
+requested grid spacing. `n_steps` counts updates of duration `dt`;
+`evolution_bond_dimension = 0` selects twice the vacuum bond dimension.
 """
-function parse_cmdline()
+function parse_cmdline(arguments=ARGS; defaults=Dict())
     s = ArgParseSettings()
 
     @add_arg_table! s begin
         "--delta_p", "-p"
         help = "Momentum spacing"
         arg_type = Float64
-        default = 0.1
+        default = get(defaults, "delta_p", 0.1)
         "--local_dim", "-d"
         help = "Local Hilbert space dimension"
         arg_type = Int
-        default = 5
+        default = get(defaults, "local_dim", 5)
         "--bond_dimension", "-D"
         help = "Ground-state bond dimension"
         arg_type = Int
-        default = 10
+        default = get(defaults, "bond_dimension", 10)
         "--evolution_bond_dimension"
         help = "Maximum bond dimension during two-site TDVP (0 uses 2D)"
         arg_type = Int
-        default = 0
+        default = get(defaults, "evolution_bond_dimension", 0)
         "--lambda", "-l"
         help = "Bare lattice coupling lambda"
         arg_type = Float64
-        default = 2.0
+        default = get(defaults, "lambda", 2.0)
         "--mu_sq", "-m"
         help = "Bare lattice coupling squared"
         arg_type = Float64
-        default = 0.5
-        "--total_time", "-T"
-        help = "Number of saved time samples, including t = 0"
+        default = get(defaults, "mu_sq", 0.5)
+        "--n_steps"
+        help = "Number of completed time steps (the initial sample is extra)"
         arg_type = Int
-        default = 800
-        "--time_step", "-t"
+        default = get(defaults, "n_steps", 799)
+        "--dt"
         help = "Step size for time evolution"
         arg_type = Float64
-        default = 0.1
-        "--sigma", "-s"
-        help = "Spread of the momentum space wavepacket"
+        default = get(defaults, "dt", 0.1)
+        "--sigma_p"
+        help = "Gaussian amplitude standard deviation in momentum"
         arg_type = Float64
-        default = 0.1
+        default = get(defaults, "sigma_p", 0.1 / sqrt(2))
         "--output_dir", "-o"
         help = "Root directory in which plots/ and data/ are created"
         arg_type = String
-        default = DEFAULT_OUTPUT_DIRECTORY
+        default = get(defaults, "output_dir", DEFAULT_OUTPUT_DIRECTORY)
         "--momentum", "-k"
         help = "Momentum about which the wavepackets are centered"
         arg_type = Float64
-        default = 0.3
+        default = get(defaults, "momentum", 0.3)
+        "--checkpoint_interval"
+        help = "Save the full MPS every N updates, plus the initial and final states (0 saves endpoints only)"
+        arg_type = Int
+        default = get(defaults, "checkpoint_interval", 100)
+        "--resume"
+        help = "Continue from a phi^4 state checkpoint; --n_steps is the total target step"
+        arg_type = String
     end
 
-    return parse_args(ARGS, s)
+    return parse_args(arguments, s)
 end
 
 """
     matrix_elems(d)
 
-Construct the onsite operators in the first `d` harmonic-oscillator states
-`|n>`, with `n = 0,...,d-1` and
-
-    phi = (a + a†)/sqrt(2),    pi = (a - a†)/(i sqrt(2)).
-
-The function returns `(phi, phi2, pi2, phi4)` as `TensorMap`s on `ℂ^d`.
-Their dense matrices have shape `d × d`. The matrix elements of `phi^2`,
-`pi^2`, and `phi^4` are written directly as
-`P_d phi^2 P_d`, `P_d pi^2 P_d`, and `P_d phi^4 P_d`. They are not powers of
-the truncated `phi` matrix, which would omit excursions through oscillator
-states above the cutoff.
+Return `(phi, phi2, pi2, phi4)` as `TensorMap`s in `d` oscillator states,
+with `phi = (a + a†)/√2`. Powers are formed before projection, retaining
+contributions from intermediate states above the cutoff.
 """
 function matrix_elems(d)
     phi_sq = zeros(ComplexF64, (d, d))
@@ -187,13 +172,8 @@ end
 """
     prep_gs(d, D, ham)
 
-Start from a one-site uniform MPS with physical dimension `d` and bond
-dimension `D`, and pass it to VUMPS with `tol=1e-12` for the Hamiltonian
-`ham`.
-
-Returns the MPS supplied by `find_groundstate`. The energy and the other
-quantities returned by MPSKit are discarded here, so this function does not
-record a VUMPS residual or an energy history.
+Return a one-site uniform ground-state MPS with physical dimension `d`
+and bond dimension `D`, optimized by VUMPS at tolerance `1e-12`.
 """
 function prep_gs(d, D, ham)
     ψ0 = InfiniteMPS(ℂ^d, ℂ^D)
@@ -204,13 +184,8 @@ end
 """
     get_QPstate(psi_gs, ham, momenta)
 
-Solve the MPSKit tangent-space quasiparticle problem over `psi_gs` at every
-point in `momenta`. The calculation uses `QuasiparticleAnsatz()` with its
-default particle sector.
-
-Returns `(energies, states)` exactly as returned by `MPSKit.excitations`.
-The collision below uses `states` to form packets; it does not save
-`energies`.
+Return `(energies, states)` from MPSKit's quasiparticle ansatz above the
+uniform vacuum, in the supplied momentum order.
 """
 function get_QPstate(ψ_gs, ham, momenta)
     energies, states = excitations(ham, QuasiparticleAnsatz(), momenta, ψ_gs)
@@ -220,16 +195,9 @@ end
 """
     get_B_tensor_list(states)
 
-Convert the tangent tensor at each momentum to a dense three-index array.
-For a one-site uniform MPS of bond dimension `D` and local dimension `d`, each
-element of the result has shape `(D, d, D)`. The singleton sector index in the
-MPSKit tensor is removed with `[:, :, 1, :]`.
-
-At each momentum the tensor is multiplied by a phase that makes its
-`[1,1,1]` component real. This phase is chosen independently at every momentum
-point. It does not impose a smooth phase as momentum changes; jumps between
-neighbouring points can therefore shift, broaden, or split the Fourier-summed
-packet.
+Return dense excitation tensors in `(left bond, physical index, right bond)`
+order. At each momentum, fix the phase by making component `[1,1,1]` real
+and nonnegative.
 """
 function get_B_tensor_list(states)
     n = length(states)
@@ -254,32 +222,24 @@ function get_B_tensor_list(states)
 end
 
 """
-    create_B_packet(B_tensor_list, n, offset, mom_idx, delta_p, sigma)
+    create_B_packet(B_tensor_list, n, offset, mom_idx, delta_p, σ_p)
 
-Form the tangent tensor inserted at lattice coordinate `n`:
+Fourier-sum the site tensor
 
-    B_packet(n) = sum_i exp[-delta_p_i^2/sigma^2]
-                         exp[i p_i (n-offset)] B(p_i),
+    B(n) = Σ_i exp(-δp_i²/(2σ_p²)) exp(ip_i(n-offset)) B(p_i).
 
-where `p_i = -pi + (i-1) delta_p` and `delta_p_i` is the shortest periodic
-distance from grid point `i` to `mom_idx` on the Brillouin zone.
-
-The returned dense tensor has the same three-index shape as one element of
-`B_tensor_list`. The sum contains neither a momentum-spacing factor nor a
-normalization factor. For the corresponding continuous, unbounded Gaussian,
-the amplitude standard deviation is `sigma/sqrt(2)` and the
-squared-amplitude standard deviation is `sigma/2`. The grid spacing and
-periodic wrapping affect the sampled variance. `main` normalizes the complete
-two-packet window after both packet supports have been joined.
+The tensors follow the grid `p_i = -π + (i-1)Δp` with `NΔp = 2π`.
+`mom_idx` selects the central momentum and `δp_i` is its shortest wrapped
+displacement. The complete two-packet window is normalized in `main`.
 """
-function create_B_packet(B_tensor_list, n, offset, mom_idx, Δp, sigma)
+function create_B_packet(B_tensor_list, n, offset, mom_idx, Δp, σ_p)
     p_max = length(B_tensor_list)
     shape_tensor = size(B_tensor_list[1])
     B_packet = zeros(ComplexF64, shape_tensor)
     for i in 1:p_max
         δp = mod((i - mom_idx) * Δp + π, 2π) - π
         p = -π + (i - 1) * Δp
-        B_packet += exp(-δp^2 / sigma^2) * exp(im * p * (n - offset)) * B_tensor_list[i]
+        B_packet += exp(-δp^2 / (2σ_p^2)) * exp(im * p * (n - offset)) * B_tensor_list[i]
     end
     return B_packet
 end
@@ -287,9 +247,8 @@ end
 """
     nearest_momentum_index(momentum, delta_p, n_momenta)
 
-Wrap `momentum` into `[-pi, pi)` and return the one-based index of its nearest
-point on the `n_momenta`-point grid with spacing `delta_p`. The result is
-periodic at the Brillouin-zone boundary.
+Return the one-based index nearest `momentum` on the grid starting at `-π`,
+with spacing `2π/n_momenta`. Indices wrap across the Brillouin-zone boundary.
 """
 function nearest_momentum_index(momentum, Δp, n_momenta)
     wrapped_momentum = mod(momentum + π, 2π) - π
@@ -299,15 +258,9 @@ end
 """
     create_stacked_tensor(psi_gs, left_packet, right_packet, L)
 
-Join two ordered, nonoverlapping packet supports to make the finite window of
-a `WindowMPS`. Both packet lists must contain `L` dense tangent tensors. The
-first occupies sites `1:L` of the window and the second occupies sites
-`L+1:2L`, so the returned vector contains `2L` `TensorMap`s.
-
-Each support is closed separately, placing one tangent insertion in each
-support. Between the two supports the first closed packet is multiplied by
-the inverse uniform-MPS centre matrix `C^-1`; this joins it to the second
-packet in the vacuum gauge. A length mismatch raises `DimensionMismatch`.
+Join two `L`-site supports, each with one excitation insertion, through
+the inverse vacuum centre matrix `C⁻¹`. Return `2L` site `TensorMap`s;
+outer and joining bonds have dimension `D` and packet interior bonds `2D`.
 """
 function create_stacked_tensor(ψ_gs, B_packet_list_left, B_packet_list_right, L)
     AL = ψ_gs.AL[]
@@ -330,135 +283,144 @@ function create_stacked_tensor(ψ_gs, B_packet_list_left, B_packet_list_right, L
     ]
 end
 
-"""
-    main()
-
-Find the uniform-MPS ground state of the lattice ``\\phi^4`` Hamiltonian, solve
-for one tangent-space excitation on a commensurate momentum grid, and assemble
-two packet supports. The first support contains a packet centred at `+momentum`;
-the second contains one centred at `-momentum`. Each support has
-`n_momenta` sites and its local packet centre is `n_momenta÷2`, so the joined
-window has `2n_momenta` sites. The state is normalized before time evolution.
-
-The requested spacing is replaced by
-`delta_p = 2pi / round(2pi/requested_delta_p)`. Packet amplitudes are summed
-without a `delta_p` factor or a separate normalization. The tangent tensors
-also carry the independent momentum-by-momentum phase choice made by
-`get_B_tensor_list`.
-
-Two-site TDVP advances the state by `dt` for `T-1` steps and truncates bonds
-with `truncrank(D_evolution)`. Row `j` of each saved array belongs to time
-`(j-1)dt`; `T` is a sample count, not a final time.
-
-For a window length `L = 2n_momenta`, the program records
-
-  * `energy_exp`, with shape `(T, L)`. Columns `1:L-1` contain the vacuum-
-    subtracted bond density `h_(n,n+1)` defined in `get_ham`; its complete
-    onsite term is assigned to site `n`. Column `L` is not filled and remains
-    zero. The heatmap displays only columns `1:L-1`;
-  * `phi_sq_exp`, with shape `(T, L)`, containing
-    `<phi_n^2> - <phi^2>_vac`; and
-  * `times = (0:T-1) * dt`.
-
-The program creates `plots/` and `data/` below the output directory, writes
-one PNG and one JLD2 file for each observable, and prints the parameters and
-step number. The energy file stores `energy_exp` and `times`; the field file
-stores `phi_sq_exp` and `times`. The filename does not contain `momentum`, so
-two runs that differ only in `--momentum` write to the same paths.
-
-Neither saved observable counts outgoing particles. The code does not project
-the late-time MPS onto separated one- or multi-particle states, so the two
-heatmaps do not give scattering-channel probabilities.
-
-Returns `nothing` after writing the files.
-"""
-function main()
-    parsed_args = parse_cmdline()
-    D = parsed_args["bond_dimension"]
-    D_evolution_arg = parsed_args["evolution_bond_dimension"]
-    d = parsed_args["local_dim"] # local Hilbert space dim
-    λ0 = parsed_args["lambda"]
-    μ0_sq = parsed_args["mu_sq"]
-    T = parsed_args["total_time"]
-    dt = parsed_args["time_step"]
-    requested_Δp = parsed_args["delta_p"]
-    σ = parsed_args["sigma"]
-    mom = parsed_args["momentum"]
-    output_root = abspath(parsed_args["output_dir"])
-
-    D > 0 || throw(ArgumentError("bond_dimension must be positive"))
-    T > 0 || throw(ArgumentError("total_time must be positive"))
-    dt > 0 || throw(ArgumentError("time_step must be positive"))
-    requested_Δp > 0 || throw(ArgumentError("delta_p must be positive"))
-    isfinite(mom) || throw(ArgumentError("momentum must be finite"))
-    D_evolution = iszero(D_evolution_arg) ? 2D : D_evolution_arg
-    D_evolution >= 2D || throw(ArgumentError(
-        "evolution_bond_dimension must be at least 2 * bond_dimension = $(2D)"
-    ))
-
-    n_momenta = round(Int, 2π / requested_Δp)
-    n_momenta >= 2 || throw(ArgumentError("delta_p must produce at least two momentum points"))
-    momenta = commensurate_momentum_grid(n_momenta)
+"Prepare the incoming two-particle state and retain the excitation basis in its original gauge."
+function prepare_collision(parsed_args, ham, momenta)
+    d, D = parsed_args["local_dim"], parsed_args["bond_dimension"]
+    σ_p, momentum = parsed_args["sigma_p"], parsed_args["momentum"]
     Δp = step(momenta)
     L_sites = length(momenta)
-    println("commensurate momentum grid: n = $n_momenta, delta_p = $Δp")
-
-    println("Running simulation for the following set of parameters: ")
-    for (arg, val) in parsed_args
-        println("$arg = $val")
-    end
-    println("effective evolution_bond_dimension = $D_evolution")
-
-    ham = get_ham(d, μ0_sq, λ0)
     ψ_gs = prep_gs(d, D, ham)
     energies, states = get_QPstate(ψ_gs, ham, momenta)
-    offset_left = L_sites ÷ 2 # where in the window I want the packet to appear?
-    offset_right = L_sites ÷ 2
-
-    # now I also need the momentum about which the packets are centered, index to be specific
-    mom_idx_left = nearest_momentum_index(mom, Δp, n_momenta)
-    mom_idx_right = nearest_momentum_index(-mom, Δp, n_momenta)
+    offset = L_sites ÷ 2
+    mom_idx_left = nearest_momentum_index(momentum, Δp, L_sites)
+    mom_idx_right = nearest_momentum_index(-momentum, Δp, L_sites)
     B_tensor_list = get_B_tensor_list(states)
-    B_packet_list_left = [create_B_packet(B_tensor_list, n, offset_left, mom_idx_left, Δp, σ) for n in 1:L_sites]
-    B_packet_list_right = [create_B_packet(B_tensor_list, n, offset_right, mom_idx_right, Δp, σ) for n in 1:L_sites]
+    B_packet_list_left = [create_B_packet(B_tensor_list, n, offset, mom_idx_left, Δp, σ_p) for n in 1:L_sites]
+    B_packet_list_right = [create_B_packet(B_tensor_list, n, offset, mom_idx_right, Δp, σ_p) for n in 1:L_sites]
     wavepacket_window = create_stacked_tensor(ψ_gs, B_packet_list_left, B_packet_list_right, L_sites)
-    L, = size(wavepacket_window)
+    ψ_window = WindowMPS(ψ_gs, wavepacket_window)
+    normalize!(ψ_window)
+    reference = (; momenta=collect(momenta), energies, excitation_tensors=B_tensor_list)
+    return ψ_window, reference
+end
+
+"Publish one self-contained checkpoint after the complete state and measurement history have been written."
+function save_collision_checkpoint(directory, state, step, parameters, reference, energy_exp, phi_sq_exp)
+    path = joinpath(directory, "step_$(lpad(string(step), 6, '0')).jld2")
+    temporary, io = mktemp(directory)
+    close(io)
+    try
+        jldopen(temporary, "w") do file
+            file["format"] = "phi4-collision-v1"
+            file["state"] = state
+            file["step"] = step
+            file["time"] = step * parameters["dt"]
+            file["parameters"] = parameters
+            file["reference"] = reference
+            file["energy_exp"] = energy_exp[1:step+1, :]
+            file["phi_sq_exp"] = phi_sq_exp[1:step+1, :]
+            file["versions"] = (; julia=string(VERSION), mpskit=string(pkgversion(MPSKit)),
+                tensorkit=string(pkgversion(TensorKit)), jld2=string(pkgversion(JLD2)))
+        end
+        mv(temporary, path)
+    finally
+        isfile(temporary) && rm(temporary)
+    end
+    println("Saved state at step $step to $path")
+    flush(stdout)
+    return path
+end
+
+"""
+    main(arguments=ARGS)
+
+Evolve a two-particle window with two-site TDVP, or continue a saved window
+with `--resume FILE`. Each checkpoint contains the full MPS, its infinite
+boundaries, the preparation basis, and both measurement histories through
+the saved step. `--n_steps` is the absolute target on the original time axis.
+"""
+function main(arguments=ARGS)
+    parsed_args = parse_cmdline(arguments)
+    resume = parsed_args["resume"]
+    saved = if !isnothing(resume)
+        jldopen(resume, "r") do file
+            get(file, "format", "") == "phi4-collision-v1" ||
+                throw(ArgumentError("Expected a phi^4 state checkpoint in $resume"))
+            Dict(key => file[key] for key in ("state", "step", "parameters", "reference", "energy_exp", "phi_sq_exp"))
+        end
+    end
+    if !isnothing(saved)
+        original = saved["parameters"]
+        parsed_args = parse_cmdline(arguments; defaults=original)
+        for (key, value) in original
+            key in ("resume", "checkpoint_interval", "output_dir", "n_steps") && continue
+            parsed_args[key] == value || throw(ArgumentError("Cannot change $key when resuming from step $(saved["step"])"))
+        end
+    end
+    parsed_args["output_dir"] = abspath(parsed_args["output_dir"])
+    start_step = isnothing(saved) ? 0 : saved["step"]
+    n_steps, dt = parsed_args["n_steps"], parsed_args["dt"]
+    n_steps >= start_step || throw(ArgumentError("n_steps must be at least $start_step"))
+    interval = parsed_args["checkpoint_interval"]
+    interval >= 0 || throw(ArgumentError("checkpoint_interval must be nonnegative"))
+    D = parsed_args["bond_dimension"]
+    D_arg = parsed_args["evolution_bond_dimension"]
+    D_evolution = iszero(D_arg) ? 2D : D_arg
+    D_evolution >= 2D || throw(ArgumentError("evolution_bond_dimension must be at least $(2D)"))
+    d, μ0_sq, λ0 = parsed_args["local_dim"], parsed_args["mu_sq"], parsed_args["lambda"]
+    n_momenta = round(Int, 2π / parsed_args["delta_p"])
+    n_momenta >= 2 || throw(ArgumentError("delta_p must produce at least two momentum points"))
+    momenta = commensurate_momentum_grid(n_momenta)
+    println("Collision parameters: $parsed_args")
+    # Each invocation owns a new directory, including branches resumed from the same state.
+    parent = mkpath(joinpath(parsed_args["output_dir"], "checkpoints"))
+    directory = mktempdir(parent; prefix="run-", cleanup=false)
+    println("State checkpoints: $directory")
+    ham = get_ham(d, μ0_sq, λ0)
+    ψ_window, reference = isnothing(saved) ? prepare_collision(parsed_args, ham, momenta) :
+        (saved["state"], saved["reference"])
+    L = length(ψ_window)
+    ψ_gs = ψ_window.left_gs
     Iden = TensorMap(Matrix{ComplexF64}(I, d, d), ℂ^d ← ℂ^d)
-    # define the Hamiltonian density to measure as time evolves
     ϕ, ϕ2, π2, ϕ4 = matrix_elems(d)
     ham_density = ((μ0_sq * ϕ2 + π2) / 2 + λ0 * ϕ4 / 24 + ϕ2) ⊗ Iden - ϕ ⊗ ϕ
-    ψ_window = WindowMPS(ψ_gs, wavepacket_window)
-
-    # normalize the states
-    normalize!(ψ_window)
-
-    energy_exp = zeros(Float64, T, L)
-    phi_sq_exp = zeros(Float64, T, L)
-
-    # need to have the ground state values for comparison
     gs_value_energy = [real(expectation_value(ψ_gs, (i, i + 1) => ham_density)) for i in 1:L-1]
     gs_value_phi_sq = [real(expectation_value(ψ_gs, i => ϕ2)) for i in 1:L]
-
-    # we should also fill the first row with the values at t = 0.
-    for i in 1:L-1
-        energy_exp[1, i] = real(expectation_value(ψ_window, (i, i + 1) => ham_density)) - gs_value_energy[i]
-        phi_sq_exp[1, i] = real(expectation_value(ψ_window, i => ϕ2)) - gs_value_phi_sq[i]
+    energy_exp = zeros(Float64, n_steps + 1, L)
+    phi_sq_exp = zeros(Float64, n_steps + 1, L)
+    if !isnothing(saved)
+        energy_exp[1:start_step+1, :] = saved["energy_exp"]
+        phi_sq_exp[1:start_step+1, :] = saved["phi_sq_exp"]
     end
-    phi_sq_exp[1, L] = real(expectation_value(ψ_window, L => ϕ2)) - gs_value_phi_sq[L]
-    # time evolution loop starts here
     evolution_alg = TDVP2(; trscheme=truncrank(D_evolution))
-    for t_step in 2:T
-        println("\rCurrently at step $t_step")
-        t = (t_step - 2) * dt
-        ψ_window, _ = timestep(ψ_window, ham, t, dt, evolution_alg)
-        for i in 1:L-1
-            energy_exp[t_step, i] = real(expectation_value(ψ_window, (i, i + 1) => ham_density)) - gs_value_energy[i]
-            phi_sq_exp[t_step, i] = real(expectation_value(ψ_window, i => ϕ2)) - gs_value_phi_sq[i]
+    for completed in start_step:n_steps
+        if completed > start_step
+            println("Currently at step $(completed + 1)")
+            ψ_window, _ = timestep(ψ_window, ham, (completed - 1) * dt, dt, evolution_alg)
         end
-        phi_sq_exp[t_step, L] = real(expectation_value(ψ_window, L => ϕ2)) - gs_value_phi_sq[L]
+        if isnothing(saved) || completed > start_step
+            for i in 1:L-1
+                energy_exp[completed+1, i] = real(expectation_value(ψ_window, (i, i + 1) => ham_density)) - gs_value_energy[i]
+            end
+            for i in 1:L
+                phi_sq_exp[completed+1, i] = real(expectation_value(ψ_window, i => ϕ2)) - gs_value_phi_sq[i]
+            end
+        end
+        if completed == start_step || completed == n_steps || (interval > 0 && completed % interval == 0)
+            save_collision_checkpoint(directory, ψ_window, completed, parsed_args, reference, energy_exp, phi_sq_exp)
+        end
     end
+    times = (0:n_steps) .* dt
+    save_collision_results(parsed_args, D_evolution, step(momenta), times, energy_exp, phi_sq_exp)
+end
 
-    times = (0:(T - 1)) .* dt
+"Write the heatmaps and their underlying time histories."
+function save_collision_results(parameters, D_evolution, Δp, times, energy_exp, phi_sq_exp)
+    D, n_steps, dt = parameters["bond_dimension"], parameters["n_steps"], parameters["dt"]
+    μ0_sq, λ0, d = parameters["mu_sq"], parameters["lambda"], parameters["local_dim"]
+    σ_p = parameters["sigma_p"]
+    output_root = abspath(parameters["output_dir"])
+    L = size(phi_sq_exp, 2)
     energy_plot = heatmap(
         1:(L - 1), times, energy_exp[:, 1:(L - 1)]; dpi=600,
         xlabel=L"Lattice bond $n$", ylabel=L"Lattice time $t$",
@@ -475,7 +437,7 @@ function main()
     mkpath(plot_dir)
     mkpath(data_dir)
 
-    filename = replace("scattering_infinite_dp_$(Δp)_sigma_$(σ)_T_$(T)_mu0sq_$(μ0_sq)_lam_$(λ0)_d_$(d)_D_$(D)_Dmax_$(D_evolution)_dt_$(dt)", '.' => 'p', '-' => 'm')
+    filename = replace("scattering_infinite_dp_$(Δp)_sigma_p_$(σ_p)_n_steps_$(n_steps)_mu0sq_$(μ0_sq)_lam_$(λ0)_d_$(d)_D_$(D)_Dmax_$(D_evolution)_dt_$(dt)", '.' => 'p', '-' => 'm')
     energy_image_path = joinpath(plot_dir, "$(filename)_energy.png")
     phi_sq_image_path = joinpath(plot_dir, "$(filename)_phi_sq.png")
 
@@ -488,7 +450,6 @@ function main()
     @save energy_path energy_exp times
     @save phi_sq_path phi_sq_exp times
     println("Data saved.")
-
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

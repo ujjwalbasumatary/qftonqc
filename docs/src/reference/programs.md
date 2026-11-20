@@ -221,9 +221,9 @@ uses a truncated oscillator basis and two packets assembled on a momentum grid.
 | `get_QPstate(ψ_gs, ham, momenta)` | Returns tangent-space energies and states on the supplied grid. |
 | `get_B_tensor_list(states)` | Extracts dense tensors with independent phase choices at each momentum. |
 | `nearest_momentum_index(momentum, Δp, n_momenta)` | Selects the nearest periodic momentum-grid point. |
-| `create_B_packet(B_tensor_list, n, offset, mom_idx, Δp, sigma)` | Uses the Fourier sum written above for the Ising momentum-grid program. |
+| `create_B_packet(B_tensor_list, n, offset, mom_idx, Δp, σ_p)` | Fourier-sums excitation tensors with a Gaussian of momentum-amplitude width `σ_p`. |
 | `create_stacked_tensor(ψ_gs, B_packet_list_left, B_packet_list_right, L)` | Joins the two packet supports using the shared two-particle tensor construction. |
-| `main()` | Evolves the normalized window with two-site TDVP and saves the energy and ``\phi^2`` expectation values after subtracting their values in the vacuum. |
+| `main()` | Evolves the window with two-site TDVP, saves the full MPS at the checkpoint interval, and measures the vacuum-subtracted energy and ``\phi^2`` profiles. |
 
 The [scalar-field page](../physics/phi4.md) gives the Hamiltonian and basis
 conventions. Array dimensions, time indexing, and local energy assignments

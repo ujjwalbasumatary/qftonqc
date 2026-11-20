@@ -119,10 +119,14 @@ when choosing the interval for a long run.
 
 ## Scalar-field collision arrays
 
-The scalar program uses the same definitions of `T`, `times`, and `L = 2N` as
-the Ising momentum-grid program. Its energy file contains `energy_exp` and
+The scalar program saves `T = n_steps + 1` samples at times `(0:n_steps) * dt`
+on a window of `L = 2N` sites. Its energy file contains `energy_exp` and
 `times`; its other file contains `phi_sq_exp` and `times`. Both observable
 arrays have shape `(T, L)`.
+
+State files in `checkpoints/run-*/step_*.jld2` contain the full window MPS
+and its infinite boundaries. The [scalar collision guide](https://github.com/ujjwalbasumatary/qftonqc/blob/main/simulations/models/phi4/README.md)
+gives the save interval and restart command.
 
 The measured bond operator includes the onsite terms at the left site,
 

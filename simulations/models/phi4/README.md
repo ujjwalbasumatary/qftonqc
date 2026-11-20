@@ -28,6 +28,23 @@ of the late-time MPS with separated one- and multi-particle states. Those
 overlaps must be compared across calculations in which the oscillator cutoff, time step,
 bond dimension, window length, and packet width are varied one at a time.
 
+The driver also saves the full window MPS and its two vacuum boundaries at
+step zero, every 100 TDVP updates, and at the final step. Each JLD2 checkpoint
+contains the excitation tensors used to prepare the packets, their momenta
+and energies, the run parameters, and both measurement histories through
+that step. The `--checkpoint_interval` option sets the number of updates
+between saves. A value of zero keeps the initial and final states only.
+
+For example, a calculation saved at step 1000 with $\Delta t=0.1$ can be
+continued to $t=160$ with the command below. Replace `run-ABC` with the
+directory printed by the driver. The checkpoint supplies the original
+couplings and time step. Each invocation writes its states in a new
+subdirectory under `checkpoints/`.
+
+```sh
+julia --project=simulations simulations/models/phi4/scripts/collide_wavepackets.jl --resume results/phi4/checkpoints/run-ABC/step_001000.jld2 --n_steps 1600
+```
+
 The notebooks contain calculations of the ground state and its entanglement,
 as well as the evolution of local excitations and wave packets.
 

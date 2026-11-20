@@ -75,14 +75,14 @@ For a central momentum ``k`` selected by `--momentum`, the packet tensor at
 site ``n`` is
 
 ```math
-B_n=\sum_i e^{-\delta p_i^2/\sigma^2}
+B_n=\sum_i e^{-\delta p_i^2/(2\sigma_p^2)}
  e^{ip_i(n-n_0)}B(p_i).
 ```
 
 Here ``\delta p_i`` is the shortest displacement around the Brillouin zone
-from the grid point nearest ``k``, and `--sigma` gives the momentum width.
+from the grid point nearest ``k``, and `--sigma_p` gives the momentum width.
 For the continuous, unbounded Gaussian, the squared envelope has momentum
-standard deviation ``\sigma/2``. The sampled variance also depends on the
+standard deviation ``\sigma_p/\sqrt{2}``. The sampled variance also depends on the
 grid spacing and wrapping at the Brillouin-zone boundary.
 The second packet uses the grid point nearest ``-k``. Each packet occupies
 an ``N``-site interval and is centred at local site ``N\div2``; the two
@@ -103,8 +103,8 @@ according to the excitation dispersion and interact when they overlap.
 Two-site TDVP evolves the window while its exterior remains the uniform
 vacuum. `--evolution_bond_dimension` sets the largest bond rank retained
 during evolution. A value of zero, the default, selects twice the vacuum
-bond dimension. `--total_time` is the number ``T`` of saved samples, so the
-last saved time is ``(T-1)\mathtt{time\_step}``.
+bond dimension. `--n_steps` counts completed updates. There are `n_steps + 1` saved samples,
+ending at `n_steps * dt`.
 
 ## Local observables
 
