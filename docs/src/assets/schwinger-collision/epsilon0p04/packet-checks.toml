@@ -1,0 +1,40 @@
+normalized_norm_squared = 1.0000000000000002
+raw_norm_squared = 0.44649018607078195
+vacuum_canonical_match = 1.837625692388597e-15
+vacuum_center_condition = 1921.874426355714
+
+[left]
+dispersion_group_velocity = 0.904334517567693
+edge_tensor_norm_ratio = 0.0009256413356398619
+first_retained_site = 2
+fourier_centre_after_shift = 62.0
+full_period_tensor_norm_squared = 0.104896572483684
+last_retained_site = 126
+maximum_excitation_residual = 9.97281829506457e-9
+minimum_adjacent_tensor_overlap = 0.9996192460655698
+norm_profile_is_probability = false
+omitted_tensor_norm_squared_fraction = 1.6352059739599412e-7
+outside_region_tensor_norm_squared_fraction = 8.330725531635608e-8
+peak_site = 64
+region_edge_tensor_norm_ratio = 0.0009256413356398619
+requested_centre = 64.0
+unshifted_peak_site = 66
+window_tensor_norm_squared_fraction = 0.9999999507727069
+
+[right]
+dispersion_group_velocity = -0.9043345176886443
+edge_tensor_norm_ratio = 0.0007750443205687519
+first_retained_site = 130
+fourier_centre_after_shift = 190.0
+full_period_tensor_norm_squared = 0.10489657250205603
+last_retained_site = 254
+maximum_excitation_residual = 9.98921399691485e-9
+minimum_adjacent_tensor_overlap = 0.9996192460653808
+norm_profile_is_probability = false
+omitted_tensor_norm_squared_fraction = 1.6350374765217168e-7
+outside_region_tensor_norm_squared_fraction = 8.338977441901818e-8
+peak_site = 192
+region_edge_tensor_norm_ratio = 0.0009278945821210503
+requested_centre = 192.0
+unshifted_peak_site = 194
+window_tensor_norm_squared_fraction = 0.99999996606968

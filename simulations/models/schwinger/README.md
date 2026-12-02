@@ -44,3 +44,7 @@ moves through the chain.
 
 The Mathematica string-breaking notebook is in
 [`course/mathematica/`](../../../course/mathematica/).
+
+## Two-meson collisions
+
+The completed runs at `epsilon = 0.04` and `0.07` extend to `t = 120`. The [comparison figure, measured profiles and plotting instructions](../../../docs/src/assets/schwinger-collision/README.md) give the parameters and numerical diagnostics for both runs.

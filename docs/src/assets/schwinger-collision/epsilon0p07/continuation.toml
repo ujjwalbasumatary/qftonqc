@@ -1,0 +1,7 @@
+blas_threads = 4
+elapsed_seconds_before_restart = 3399.2220001220703
+julia_threads = 1
+julia_version = "1.12.1"
+source_checkpoint_sha256 = "e09d7d12d737b119389ccfc33fbd4241eef69d562af833a1ed735fd1533d2b1d"
+start_step = 9
+start_time = 0.8999999999999999

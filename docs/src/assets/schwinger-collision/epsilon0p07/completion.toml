@@ -1,0 +1,5 @@
+actual_final_time = 120.0
+elapsed_seconds = 320494.0300002098
+last_checkpoint = "step_0001200.jld2"
+steps = 1200
+stopped_after_checkpoint = false

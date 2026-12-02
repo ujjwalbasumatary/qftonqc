@@ -1,0 +1,38 @@
+# Fig. 3(a,b) physical couplings and incoming momentum distribution.
+# The MPS dimensions below are a pilot, to be increased in convergence runs.
+[model]
+mu2 = 0.1
+lambda = 0.5
+epsilon = 0.04
+oscillator_cutoff = 128
+local_dimension = 12
+basis_choice = "bulk"
+
+[vacuum]
+bond_dimension = 8
+seed = 20261017
+tolerance = 1e-9
+maxiter = 500
+require_positive_field = true
+
+[packet]
+length = 256
+centres = [64,192]
+momentum = 0.6
+sigma_p = 0.06
+image_period = 600
+cutoff_sigma = 5.0
+tail_cutoff = 1e-3
+gauge = "reflection_symmetric"
+phase_convention = "fixed_component"
+excitation_tolerance = 1e-8
+
+[evolution]
+# A fixed window with TDVP2. This differs from the paper's expanding TDVP1 window.
+final_time = 120.0
+dt = 0.1
+maximum_bond_dimension = 24
+singular_value_cutoff = 1e-10
+measure_every = 5
+save_every = 50
+edge_width = 16

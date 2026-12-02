@@ -1,0 +1,3 @@
+julia_threads = 1
+julia_version = "1.12.1"
+started_utc = "2026-11-20T16:13:25.676"
